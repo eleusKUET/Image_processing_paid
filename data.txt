@@ -1,0 +1,130 @@
+step: 4865
+Area: 2998.8193359375
+        A*h(mm^3): 87777.02389526367, 
+        Straight-line distance(mm): 87.55733054868963, 
+        original Distance(mm): 126.60620337775705,
+        angle of Repose: 33.026639397071065
+
+step: 4970
+   Area: 2984.4228515625
+        A*h(mm^3): 88948.94567871094, 
+        Straight-line distance(mm): 87.83334383400475, 
+        original Distance(mm): 126.28887710711659,
+        angle of Repose: 34.78927957807307
+    
+step: 5110
+ Area: 2945.4332394583535
+        A*h(mm^3): 89169.3834838823, 
+        Straight-line distance(mm): 84.88891703746356, 
+        original Distance(mm): 121.59383350815305,
+        angle of Repose: 37.5076479297322
+
+step: 5530
+Area: 2733.1582344293456
+        A*h(mm^3): 85421.00903431767, 
+        Straight-line distance(mm): 80.14734628883829, 
+        original Distance(mm): 113.05166383083476,
+        angle of Repose: 44.749570584646726
+
+step: 5670
+  Area: 2885.485904625692
+        A*h(mm^3): 94872.01125464034, 
+        Straight-line distance(mm): 82.01245373970218, 
+        original Distance(mm): 112.8094660846422,
+        angle of Repose: 46.890422481307205
+
+step: 5775
+        Area: 2850.554915229031
+        A*h(mm^3): 95147.77256297058, 
+        Straight-line distance(mm): 81.98898030306408, 
+        original Distance(mm): 113.39188417220514,
+        angle of Repose: 48.72715494918875
+
+step: 5880
+        Area: 2950.4330465645608
+        A*h(mm^3): 100014.88654849751, 
+        Straight-line distance(mm): 83.63870658647437, 
+        original Distance(mm): 114.69321165563426,
+        angle of Repose: 51.00827013796303
+
+step: 5950
+        Area: 2864.031826293873
+        A*h(mm^3): 96367.61527124359, 
+        Straight-line distance(mm): 82.92080434533791, 
+        original Distance(mm): 113.60521846059727,
+        angle of Repose: 51.236311343649334
+
+step: 6020
+
+        Area: 3115.777719916681
+        A*h(mm^3): 105269.92825364735, 
+        Straight-line distance(mm): 85.90555197400423, 
+        original Distance(mm): 121.08826912708751,
+        angle of Repose: 51.45285931867949
+
+step: 6055
+
+        Area: 2981.91620693646
+        A*h(mm^3): 104424.77318805033, 
+        Straight-line distance(mm): 84.16571349218988, 
+        original Distance(mm): 114.47555671782659,
+        angle of Repose: 53.73019106150762
+
+step: 6125
+        Area: 3051.6591796875
+        A*h(mm^3): 108247.2451171875, 
+        Straight-line distance(mm): 85.17743429160096, 
+        original Distance(mm): 113.24121366857045,
+        angle of Repose: 54.7936151518278
+
+step: 6160
+        Area: 2549.74775510204
+        A*h(mm^3): 77540.80974927101, 
+        Straight-line distance(mm): 77.81068076309528, 
+        original Distance(mm): 120.82620101936115,
+        angle of Repose: 51.18024534088263
+
+step: 6230
+
+        Area: 3027.1488368504292
+        A*h(mm^3): 113950.35192334269, 
+        Straight-line distance(mm): 84.00777257133811, 
+        original Distance(mm): 113.00007122427756,
+        angle of Repose: 57.648169087525346
+
+step: 6300
+
+        Area: 2698.1605650973506
+        A*h(mm^3): 91052.27550922045, 
+        Straight-line distance(mm): 81.94186880142453, 
+        original Distance(mm): 118.27728210455685,
+        angle of Repose: 52.41488389301919
+
+step: 6335
+        Area: 2673.2382015306125
+        A*h(mm^3): 91080.12581427665, 
+        Straight-line distance(mm): 81.1965090797301, 
+        original Distance(mm): 120.74796906071087,
+        angle of Repose: 52.57967731082873
+
+step: 6405
+        Area: 2808.9195419393222
+        A*h(mm^3): 93194.56158364294, 
+        Straight-line distance(mm): 81.8239804641683, 
+        original Distance(mm): 129.08818665381384,
+        angle of Repose: 51.628765967529354
+
+step: 6510
+   Area: 2704.114525440138
+        A*h(mm^3): 93146.41605848502, 
+        Straight-line distance(mm): 80.356347608795, 
+        original Distance(mm): 126.11266507193608,
+        angle of Repose: 53.71098731648705
+
+step: 6545
+        Area: 2783.431819037224
+        A*h(mm^3): 80036.8741235634, 
+        Straight-line distance(mm): 86.6822807451144, 
+        original Distance(mm): 128.44785465304537,
+        angle of Repose: 34.33077397275839
+        

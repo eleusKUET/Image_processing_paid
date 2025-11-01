@@ -1,0 +1,684 @@
+import math
+import os
+from collections import deque
+
+import cv2
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+LOWER_THRESHOLD_VALUE = 90
+UPPER_THRESHOLD_VALUE = 120
+
+myconst = 0
+
+
+def find_circle_center(image):
+    circles = cv2.HoughCircles(image, cv2.HOUGH_GRADIENT, dp=1.2, minDist=30,
+                               param1=50, param2=30, minRadius=100, maxRadius=300)
+    if circles is not None:
+        circles = np.uint16(np.around(circles))
+        return (circles[0][0][0], circles[0][0][1]), circles[0][0][2]
+    return None, None
+
+
+def binary_converter(gray_image):
+    median_filtered = cv2.medianBlur(gray_image, 3)
+    gaussian_filtered = cv2.GaussianBlur(median_filtered, (3, 3), 0)
+    _, binary_image = cv2.threshold(gray_image, LOWER_THRESHOLD_VALUE, 255, cv2.THRESH_BINARY)
+    return binary_image
+
+
+def points_in_circle(center, radius):
+    cx, cy = np.int64(center)
+    r_squared = np.int64(radius) ** 2
+    return [(x, y) for x in range(cx - radius, cx + radius + 1)
+            for y in range(cy - radius, cy + radius + 1) if (x - cx) ** 2 + (y - cy) ** 2 <= r_squared]
+
+
+def toggle_image_strips(img: np.ndarray, dx=5):
+    result_img = np.zeros_like(img)
+    toggle = False
+    for y in range(0, img.shape[1], dx):
+        actual_dx = min(dx, img.shape[1] - y)
+        if actual_dx <= 0:
+            continue
+
+        strip = img[:, y:y + actual_dx]
+        white_pixel = np.sum(strip > 0)
+
+        if white_pixel and toggle:
+            result_img[:, y:y + actual_dx] = np.zeros_like(strip)
+        else:
+            result_img[:, y:y + actual_dx] = strip
+
+        toggle = not toggle
+
+    return result_img
+
+
+def find_points_of_border(image):
+    border_points = []
+    for y in range(image.shape[1] - 178):
+        found = False
+        for x in range(image.shape[0]):
+            if image[x, y] and not found:
+                border_points.append((x, y))
+                found = True
+
+    return border_points
+
+
+def fit_line_and_draw(points, image):
+    shape = image.shape
+    new_points = []
+    for x, y in points:
+        new_points.append((y, x))
+    points = new_points
+
+    # Convert points to numpy array
+    points = np.array(points, dtype=np.float32)
+
+    # Use least squares method to fit a line
+    [vx, vy, x0, y0] = cv2.fitLine(points, cv2.DIST_L2, 0, 0.01, 0.01)
+
+    # Compute slope (m) and intercept (c)
+    m = vy / vx
+    c = y0 - m * x0
+
+    # Create a blank image
+    img = np.zeros((shape[0], shape[1], 3), dtype=np.uint8)
+    for x in range(image.shape[0]):
+        for y in range(image.shape[1]):
+            if image[x, y]:
+                img[x, y] = (255, 255, 255)
+
+    # Define two points to draw the fitted line
+    x1, y1 = 0, int(c)  # Left edge of image
+    x2, y2 = shape[1], int(m * shape[1] + c)  # Right edge of image
+
+    # Draw the line
+    # cv2.line(img, (x1, y1), (x2, y2), (255, 0, 0), 2)
+
+    img = toggle_image_strips(img)
+    cv2.line(img, (2, 2), (2, myconst), (0, 255, 0), 2)
+    cv2.line(img, (2, myconst), (img.shape[1] - 2, myconst), (0, 0, 255), 2)
+
+    return np.float64(m), np.float64(c), img
+
+
+def drawHeight_from_datum_line(image, dx=5):
+    strip_area_and_center = []
+    for y in range(0, image.shape[1], dx):
+        actual_dx = min(dx, image.shape[1] - y)
+        if actual_dx <= 0:
+            continue
+
+        strip = image[:, y:y + actual_dx]
+        white_pixel = np.sum(strip > 0)
+
+        if white_pixel:
+            coords = np.where(strip > 0)
+            x_avg = np.mean(coords[0])
+            y_avg = np.mean(coords[1]) + y
+        else:
+            x_avg, y_avg = 0, 0
+
+        if white_pixel:
+            strip_area_and_center.append((x_avg, y_avg))
+
+    return strip_area_and_center
+
+
+def calculate_potential_energy(
+        filepath,
+        pix2mm,
+        cx_pix,
+        cy_pix,
+        rad=45,
+        show_plot=True
+):
+    # Load and scale data with explicit float64
+    df = pd.read_csv(filepath, sep=",")
+    data = df[['x', 'y']].astype(np.float64).values * pix2mm
+
+    # Centering and rotating 90° clockwise
+    cx = float(cx_pix) * pix2mm
+    cy = float(cy_pix) * pix2mm
+    data = np.column_stack((data[:, 1] - cy, -(data[:, 0] - cx)))
+
+    # Crop outside circle
+    dist0 = np.sqrt(data[:, 0] ** 2 + data[:, 1] ** 2)
+    data = data[dist0 <= rad]
+
+    def find_circle_intersection(p, rad):
+        a = 1.0 + p[0] ** 2
+        b = 2.0 * p[0] * p[1]
+        c = p[1] ** 2 - rad ** 2
+        D = b ** 2 - 4 * a * c
+        if D < 0:
+            return None
+        sqrt_D = np.sqrt(D)
+        x1 = (-b - sqrt_D) / (2 * a)
+        x2 = (-b + sqrt_D) / (2 * a)
+        return x1, x2
+
+    # Find end A
+    pA = np.polyfit(data[0:2, 0], data[0:2, 1], 1)
+    Ax1, Ax2 = find_circle_intersection(pA, rad)
+    Ax = Ax1
+    Ay = np.polyval(pA, Ax)
+
+    # Find end B
+    pB = np.polyfit(data[-2:, 0], data[-2:, 1], 1)
+    Bx1, Bx2 = find_circle_intersection(pB, rad)
+    Bx = Bx2
+    By = np.polyval(pB, Bx)
+
+    # Add ends
+    data = np.vstack(([Ax, Ay], data, [Bx, By]))
+
+    # Integration
+    N = len(data)
+    stepSize = (Bx - Ax) / N
+    sumRslt = []
+
+    for i in range(N):
+        xlo = Ax + i * stepSize
+        xup = xlo + stepSize
+        try:
+            ylo_l = float(np.interp(xlo, data[:, 0], data[:, 1]))
+            yup_l = float(np.interp(xup, data[:, 0], data[:, 1]))
+        except:
+            continue
+        ylo_c = -np.sqrt(max(0.0, rad ** 2 - xlo ** 2))
+        yup_c = -np.sqrt(max(0.0, rad ** 2 - xup ** 2))
+        area = ((ylo_l - ylo_c) + (yup_l - yup_c)) * stepSize / 2.0
+        h = ((ylo_l + ylo_c) / 2.0 + (yup_l + yup_c) / 2.0) / 2.0 + rad
+        energy = area * h
+        sumRslt.append([xlo, ylo_l, xup, yup_l, area, h, energy])
+
+    sumRslt = np.array(sumRslt, dtype=np.float64)
+    total_energy = np.sum(sumRslt[:, -1], dtype=np.float64)
+
+    # Add arc energy
+    if By > 0:
+        theta = 2.0 * np.arcsin(min(1.0, max(-1.0, By / rad)))  # clamp to avoid domain error
+        area_arc = rad ** 2 / 2.0 * (theta - np.sin(theta))
+        h_arc = rad
+        energy_arc = area_arc * h_arc
+        total_energy += energy_arc
+
+    if show_plot:
+        import matplotlib.pyplot as plt
+
+        # Plot setup
+        fig, ax = plt.subplots()
+        ax.set_aspect('equal')
+        ax.set_title("Potential Energy Integration")
+        ax.axis('off')
+
+        # Plot original rotated profile (blue)
+        ax.plot(data[1:-1, 0], data[1:-1, 1], 'b.', label='Profile')
+
+        # Plot cropped profile (green)
+        ax.plot(data[:, 0], data[:, 1], 'g.', label='Clipped Profile')
+
+        # Circle outline (red)
+        theta = np.linspace(0, 2 * np.pi, 300)
+        ax.plot(rad * np.cos(theta), rad * np.sin(theta), 'r--', linewidth=0.5, label='Boundary')
+
+        # Interpolation bars and integration
+        for row in sumRslt:
+            xlo, ylo_l, xup, yup_l, _, _, _ = row
+            ylo_c = -np.sqrt(max(0.0, rad ** 2 - xlo ** 2))
+            yup_c = -np.sqrt(max(0.0, rad ** 2 - xup ** 2))
+
+            ax.plot([xlo, xlo], [ylo_c, ylo_l], 'k-', linewidth=0.5)
+            ax.plot([xup, xup], [yup_c, yup_l], 'k-', linewidth=0.5)
+
+        # Endpoints A and B
+        ax.plot([Ax, Bx], [Ay, By], 'ko', label='Ends A/B')
+
+        # Optional: Fill arc-chord region (magenta)
+        arc_theta = np.linspace(np.arctan2(Ay, Ax), np.arctan2(By, Bx), 100)
+        if arc_theta[-1] < arc_theta[0]:
+            arc_theta += 2 * np.pi
+        arc_theta = np.linspace(arc_theta[0], arc_theta[-1], 100)
+
+        arc_x = rad * np.cos(arc_theta)
+        arc_y = rad * np.sin(arc_theta)
+        chord_x = np.linspace(Ax, Bx, 100)
+        chord_y = np.linspace(Ay, By, 100)
+
+        for i in range(len(arc_x) - 1):
+            ax.plot([arc_x[i], arc_x[i]], [arc_y[i], chord_y[i]], 'm-', linewidth=0.5)
+
+        ax.legend()
+        plt.show()
+
+    return total_energy, sumRslt.shape[0]
+
+
+def find_x_axis(image, center, radius):
+    img = image.copy()
+    cv2.circle(img, center, radius, (0, 0, 255), 2)
+
+    ans_x = -1
+    max_dist = -1
+
+    # Create a mask of red pixels
+    red_mask = np.all(img == [0, 0, 255], axis=2)
+
+    for x in range(img.shape[1]):
+        y_indices = np.where(red_mask[:, x])[0]
+        if y_indices.size > 0:
+            dist = y_indices[-1] - y_indices[0]
+            if dist > max_dist:
+                max_dist = dist
+                ans_x = y_indices[-1]
+
+    return ans_x
+
+
+def draw_slice_from_chord_points(center, chord_points, total_energy, radius):
+    cx, cy = center
+    y_vals, x_vals = zip(*chord_points)
+    y_vals = list(y_vals)
+    x_vals = list(x_vals)
+
+    for i in range(len(y_vals)):
+        y_vals[i] = myconst - y_vals[i]
+        x_vals[i] = np.int64(x_vals[i])
+
+    # Calculate radius using first point
+    x1, y1 = x_vals[-1], y_vals[-1]
+    # radius = np.sqrt((x1 - cx) ** 2 + (y1 - cy) ** 2)
+
+    # tmp_x = []
+    # tmp_y = []
+    # for i in range(len(x_vals)):
+    #     x1, y1 = x_vals[i], y_vals[i]
+    #     tmp_radius = np.sqrt((x1 - cx) ** 2 + (y1 - cy) ** 2)
+    #     if tmp_radius <= radius:
+    #         tmp_y.append(y1)
+    #         tmp_x.append(x1)
+    # x_vals = tmp_x
+    # y_vals = tmp_y
+
+    # Endpoints of chord
+    start_point = (x_vals[0], y_vals[0])
+    end_point = (x_vals[-1], y_vals[-1])
+
+    # Compute angles from center to endpoints
+    angle1 = np.arctan2(start_point[1] - cy, start_point[0] - cx)
+    angle2 = np.arctan2(end_point[1] - cy, end_point[0] - cx)
+    angles = np.unwrap([angle1, angle2])
+    angle1, angle2 = angles
+
+    # Normalize angles
+    angle1, angle2 = np.unwrap([angle1, angle2])
+    if angle2 < angle1:
+        angle1, angle2 = angle2, angle1
+
+    # Generate arc between angles
+    theta = np.linspace(angle1, angle2, 100)
+
+    arc_x = cx + radius * np.cos(theta)
+    arc_y = cy + radius * np.sin(theta)
+
+    # Construct segment polygon (chord + arc back to chord start)
+    slice_x = x_vals + arc_x[::-1].tolist()
+    slice_y = y_vals + arc_y[::-1].tolist()
+
+    # Plotting
+    plt.figure(figsize=(6, 6))
+    # plt.plot(x_vals, y_vals, 'r.-', label='Chord (multi-point)')
+    plt.fill(slice_x, slice_y, color='blue', alpha=0.5, label='Circular Slice')
+    plt.plot(cx, cy, 'ko', label='Center')
+    plt.axis('equal')
+    plt.title(f'Circular Slice Defined by Chord\nEstimated Energy {total_energy}')
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+
+
+def get_continuous_edges_opencv(image, min_area=300):
+    # Convert to grayscale
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+    # Apply Gaussian blur
+    blurred = cv2.GaussianBlur(gray, (5, 5), sigmaX=1.0)
+
+    # Compute Sobel gradients
+    sobel_x = cv2.Sobel(blurred, cv2.CV_64F, 1, 0, ksize=3)
+    sobel_y = cv2.Sobel(blurred, cv2.CV_64F, 0, 1, ksize=3)
+    gradient_magnitude = cv2.convertScaleAbs(np.hypot(sobel_x, sobel_y))
+
+    # Threshold to create binary image
+    _, binary = cv2.threshold(gradient_magnitude, 20, 255, cv2.THRESH_BINARY)
+
+    # Apply morphological closing
+    kernel = np.ones((3, 3), np.uint8)
+    closed = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
+
+    # Remove small components
+    # Find all connected components
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(closed, connectivity=8)
+
+    # Create a mask to keep only large enough components
+    mask = np.zeros_like(closed, dtype=np.uint8)
+
+    # The first component is the background, so we start from 1
+    for i in range(1, num_labels):
+        if stats[i, cv2.CC_STAT_AREA] >= min_area:
+            mask[labels == i] = 255
+    return mask
+
+
+def flood_fill_binary(image, filled_image, start_point, fill_value=0):
+    image = image.copy()
+    filled_image = filled_image.copy()
+
+    height, width = filled_image.shape
+    x, y = start_point
+    x = int(x)
+    y = int(y)
+
+    if x < 0 or x >= width or y < 0 or y >= height:
+        return filled_image
+
+    if image[y, x] != 0:
+        return filled_image
+
+    queue = deque()
+    queue.append((y, x))
+    filled_image[y, x] = fill_value
+    image[y, x] = 255
+
+    neighbors = [(-1, 0), (1, 0), (0, -1), (0, 1)]  # 4-connected
+
+    while queue:
+        current_y, current_x = queue.popleft()
+
+        for dy, dx in neighbors:
+            ny, nx = current_y + dy, current_x + dx
+            if 0 <= ny < height and 0 <= nx < width and image[ny, nx] == 0:
+                queue.append((ny, nx))
+                filled_image[ny, nx] = fill_value  # Mark immediately to avoid revisits
+                image[ny, nx] = 255
+
+    return filled_image
+
+
+def filter_gray_range(gray_img, lower=150, upper=190, display=False):
+    if len(gray_img.shape) != 2:
+        raise ValueError("Input must be a grayscale image (2D array).")
+
+    # Create mask and filter
+    mask = cv2.inRange(gray_img, lower, upper)
+    filtered_img = cv2.bitwise_and(gray_img, gray_img, mask=mask)
+
+    if display:
+        cv2.imshow(f"Filtered [{lower}-{upper}]", filtered_img)
+        cv2.waitKey(0)
+
+    return filtered_img
+
+
+def detect_area(image, final_image, file_name, center, radius):
+    image_to_show = image.copy()
+
+    border_points = find_points_of_border(final_image)
+    strip_area_and_center = drawHeight_from_datum_line(final_image)
+    straightline_distance = np.linalg.norm(np.array(border_points[0]) - np.array(border_points[-1]))
+    original_distance = sum(np.linalg.norm(np.array(border_points[i]) - np.array(border_points[i - 1]))
+                            for i in range(1, len(border_points)))
+
+    m, c, img = fit_line_and_draw(border_points, final_image)
+
+    # Get points
+    points = (border_points[0], border_points[-1])
+
+    for x_avg, y_avg in strip_area_and_center:
+        cv2.line(img, (int(y_avg), int(x_avg)), (int(y_avg), myconst), (255, 0, 0), 2)
+
+    cv2.putText(img, f"({center[0]}, {myconst - center[1]})", (center[0] - 20, center[1] - 20),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+    cv2.circle(img, center, 5, (0, 0, 255), -1)
+
+    cv2.putText(img, "X", (img.shape[1] - 20, myconst - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+    cv2.putText(img, "y", (10, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+
+    mask = (img != [0, 0, 0]).any(axis=-1)
+    image_to_show[mask] = img[mask]
+
+    if points:
+        (x1, y1), (x2, y2) = points
+
+        x1, y1 = int(round(x1)), int(round(y1))
+        x2, y2 = int(round(x2)), int(round(y2))
+
+        # Remember OpenCV expects (x, y) = (col, row)
+        cv2.putText(img, f"({y1}, {myconst - x1})", (y1 - 25, x1 - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+        cv2.circle(img, (y1, x1), 4, (0, 0, 255), -1)
+
+        cv2.putText(img, f"({y2}, {myconst - x2})", (y2 + 10, x2 - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+        cv2.circle(img, (y2, x2), 4, (0, 0, 255), -1)
+
+    cv2.circle(img, center, radius, (0, 0, 255), 2)
+
+    cv2.line(img, (center[0] - radius, center[1]), (center[0] + radius, center[1]), (0, 0, 255), 1)
+    cv2.putText(img, f"({center[0] - radius}, {myconst - center[1]})", (center[0] - 10 - radius, center[1] - 10),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+    cv2.putText(img, f"({center[0] + radius}, {myconst - center[1]})", (center[0] - 10 + radius, center[1] - 10),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+
+    cv2.imshow("Final Visualization", img)
+    cv2.waitKey(0)
+
+    cv2.imshow("Main image with strip visualization", image_to_show)
+    cv2.waitKey(0)
+
+    with open(os.path.basename(file_name) + "border_points.csv", "w") as output_file:
+        output_string = "x,y\n"
+        for x, y in border_points:
+            output_string += f"{y},{myconst - x}\n"
+        output_file.write(output_string)
+        output_file.close()
+        print("border_points.csv has been saved!")
+
+    total_energy, no_of_strips = calculate_potential_energy(os.path.basename(file_name) + 'border_points.csv',
+                                                            45 / radius, center[0], myconst - center[1])
+
+    draw_slice_from_chord_points((center[0], myconst - center[1]), border_points, total_energy, radius)
+
+    return total_energy, straightline_distance, original_distance, m, c
+
+
+def guess_radius(image, center):
+    total_radius = []
+    for j in range(image.shape[1]):
+        for i in range(image.shape[0]):
+            if image[i, j] == 255:
+                total_radius.append(np.linalg.norm(np.array(center) - np.array((i, j))))
+    total_radius = sorted(total_radius, reverse=True)
+
+    return np.sum(total_radius[:2000]) / 2000
+
+
+def detect_drum_border(image, center):
+    image = image.copy()
+    gray_image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    cropped_image = np.zeros_like(gray_image)
+    for x, y in points_in_circle(center, 210):
+        if 0 <= x < image.shape[1] and 0 <= y < image.shape[0]:
+            cropped_image[y, x] = gray_image[y, x]
+
+    gray_image = cropped_image
+
+    gray_image = filter_gray_range(gray_image, 30, 70)
+    _, gray_image = cv2.threshold(gray_image, 30, 255, cv2.THRESH_BINARY)
+    for i in range(image.shape[0]):
+        for j in range(image.shape[1]):
+            if gray_image[i, j] == 255:
+                image[i, j] = (0, 0, 255)
+    return image
+
+
+def filter_range(img, lower=np.array([120, 80, 170]), upper=np.array([210, 160, 255]), display=False):
+    # Create mask and filter
+    mask = cv2.inRange(img, lower, upper)
+    filtered_img = cv2.bitwise_and(img, img, mask=mask)
+
+    if display:
+        cv2.imshow(f"Filtered [{lower}-{upper}]", filtered_img)
+        cv2.waitKey(0)
+
+    return filtered_img
+
+
+def find_roi(image, center, radius):
+    black_image = np.zeros_like(image)
+    for x, y in points_in_circle(center, radius):
+        if 0 <= x < image.shape[1] and 0 <= y < image.shape[0]:
+            black_image[y, x] = image[y, x]
+    return black_image
+
+
+def get_border_mark(image, center, radius):
+    border = filter_range(find_roi(image, center, radius))
+    border = cv2.cvtColor(border, cv2.COLOR_BGR2GRAY)
+
+    contours, _ = cv2.findContours(border, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        print("No contours found!")
+        return 0, 0, 0
+
+    max_contour = max(contours, key=cv2.contourArea)
+    final_image = np.zeros_like(border)
+    cv2.drawContours(final_image, [max_contour], -1, 255, cv2.FILLED)
+
+    sum_x = np.int64(0)
+    sum_y = np.int64(0)
+    point_count = 0
+
+    for x in range(image.shape[1]):
+        for y in range(image.shape[0]):
+            if final_image[y, x] == 255:
+                sum_x += x
+                sum_y += y
+                point_count += 1
+    x, y = (np.int64(sum_x / point_count), np.int64(sum_y / point_count))
+
+    cv2.circle(image, (x, y), 15, (0, 0, 255), -1)
+
+    return (x, y), image
+
+
+def fill_empty_region(image, roi):
+    # cv2.imshow('before', roi)
+    for j in range(roi.shape[1]):
+        found = False
+        for i in range(roi.shape[0]):
+            if not found and roi[i, j] == 255:
+                found = True
+            if found:
+                roi[i, j] = 255
+            if found and (image[i, j] == [0, 0, 255]).all():
+                break
+
+    # cv2.imshow('after', roi)
+    return roi
+
+
+def process(image_path):
+    image = cv2.imread(image_path)
+    fresh_image = image.copy()
+
+    global myconst
+
+    smooth_edges = get_continuous_edges_opencv(image)
+    center, radius = find_circle_center(smooth_edges)
+    gray_image = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    gray_image = flood_fill_binary(smooth_edges, gray_image, center, 0)
+
+    if center is None:
+        print(f"No circle detected in {image_path}")
+        return 0, 0, 0
+
+    binary_image = np.zeros_like(gray_image)
+    for x, y in points_in_circle(center, 200):
+        if 0 <= x < binary_image.shape[1] and 0 <= y < binary_image.shape[0]:
+            binary_image[y, x] = gray_image[y, x]
+
+    binary_image = filter_gray_range(binary_image, LOWER_THRESHOLD_VALUE, UPPER_THRESHOLD_VALUE)
+    binary_image = binary_converter(binary_image)
+
+    ret, thresh_img = cv2.threshold(binary_image, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (6, 4))
+    morph_img = cv2.morphologyEx(thresh_img, cv2.MORPH_CLOSE, kernel)
+    ret, morph_img = cv2.threshold(morph_img, 0, 255, cv2.THRESH_BINARY_INV)
+
+    contours, _ = cv2.findContours(morph_img, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        print("No contours found!")
+        return 0, 0, 0
+
+    max_contour = max(contours, key=cv2.contourArea)
+    final_image = np.zeros_like(binary_image)
+    cv2.drawContours(final_image, [max_contour], -1, 255, cv2.FILLED)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (10, 10))
+    final_image = cv2.morphologyEx(final_image, cv2.MORPH_CLOSE, kernel)
+
+    drum_image = detect_drum_border(image, center)
+    _, drum_image = get_border_mark(drum_image, center, 205)
+    final_image = fill_empty_region(drum_image, final_image)
+
+    radius = int(guess_radius(final_image, (center[1], center[0])))
+    myconst = find_x_axis(fresh_image, center, radius)  # position of x-axis
+
+    cv2.putText(drum_image, f"({center[0]}, {myconst - center[1]})", (center[0] - 20, center[1] - 20),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+    cv2.circle(drum_image, center, 5, (0, 0, 255), -1)
+
+    cv2.imshow("Detected_drum_border", drum_image)
+    cv2.waitKey(0)
+
+    for i in range(drum_image.shape[0]):
+        for j in range(drum_image.shape[1]):
+            if (drum_image[i, j] == [0, 0, 255]).all():
+                final_image[i, j] = 0
+    contours, _ = cv2.findContours(final_image, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        print("No contours found!")
+        return 0, 0, 0
+
+    max_contour = max(contours, key=cv2.contourArea)
+    final_image = np.zeros_like(final_image)
+    cv2.drawContours(final_image, [max_contour], -1, 255, cv2.FILLED)
+
+    return detect_area(drum_image, final_image, image_path, center, radius), radius
+
+
+# Main Execution
+if __name__ == "__main__":
+    LOWER_THRESHOLD_VALUE = 120
+    UPPER_THRESHOLD_VALUE = 190
+    file_name = r"C:\Users\eleus\Downloads\images\image_15_degree_rotation.jpg"
+
+    (total_energy, straightline_distance, original_distance, m, c), radius = process(file_name)
+    m = abs(math.atan(m) * 180.0 / math.pi)
+
+    pix2mili = 45 / radius
+
+    output_text = f"""
+        A*h(mm^3): {total_energy}, 
+        Straight-line distance(mm): {straightline_distance * pix2mili}, 
+        original Distance(mm): {original_distance * pix2mili},
+        angle of Repose: {m}
+    """
+    print(output_text)
+
+    cv2.destroyAllWindows()
